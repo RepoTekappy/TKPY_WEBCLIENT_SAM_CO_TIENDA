@@ -1,0 +1,210 @@
+﻿Version 4.2 (02-12-2026)
+Parche para evitar que Prism cambie algun precio en una NC al momento de remover un cliente
+
+Version 4.1 (27-11-2026)
+Ajuste Control documentos previamente emitidos
+ajuste guardado en facturas manuales
+Control precios al remover cliente
+Ajuste para evitar cambios en cantidades originales en recepciones
+
+Version 4.0 (16-11-2026)
+Ajuste funcion descuento empleado MX
+
+Version 2.5 (12-11-2026)
+1.- Sin doble huella 
+2.- Version actualizada de licencia
+3.- Correccion funcionario es mismo que el vendedor
+4.- Logs completos 
+5.- Descuentos funcionarios homologacion Chile
+6.- Recepcion por bdd
+
+Version 2.4 (01-09-2026)
+1.- Cambios documentos pendientes
+
+Version 2.2 (15-07-2026)
+1.- Agregada consulta de documento pendiente
+
+Version 2.1 (02-06-2026)
+1.- Agregada validación para tipo de item orden de cliente
+
+Version 2.0 (29-05-2026)
+1.- Cambio de api key para google maps
+
+Version 1.9 (21-04-2026)
+1.- Se agrega ingreso de responsables de coordenadas
+2.- Se agrega validación de versión por archivo
+3.- Control de timeout en cierre
+
+Version 1.8.4 (25-03-2026)
+1.- Se encriptan los usuarios de las api
+2.- Se habilita opcion de busqueda de documentos de tiendas inactivas
+3.- Se bloquea el campo origen qty en recepciones 
+4.- Se setea el tiempo máximo de ejecucion de php en 5 minutos
+
+Version 1.8.3 (12-01-2026)
+1.- Correccion de llamado de retenciones nc
+
+Version 1.8.2 (17-11-2025)
+1.- Agregadas sub razones
+
+Version 1.8.1(04-09-2025)
+agregado filtro para items de nc por subsidiaria
+
+Version 1.8 (20-08-2025)
+1.- Se agregan retenciones en la nc cuando la venta contaba con retenciones
+2.- Se agrega validación para no permitir anular un pago en efectivo en un documento con vuelto 
+
+Version 1.7.9 (16-07-2025)
+1.- Se agrega Hotfix para permitir cupones no funcionarios (Se debe monitorear)
+
+
+Version 1.7.8 (09-07-2025)
+1.- Corrección llamados multiples al huellero al seleccionar items en una devolución
+2.- Numero maximo de items seteado a 9999 en una devolucion
+
+Version 1.7.7. (03-07-2025)
+1.- Arreglo calculo de monto de retenciones
+
+Version 1.7.6 (25-06-2025)
+1.- Cambio de eliminar en cupones
+
+Version 1.7.5 (24-06-2025)
+1.- Corrección de calculo de montos acumulable en Cupones Funcionario
+
+Version 1.7.4 (09-06-2025)
+1.- Se agrega carga del campo orden de compra al entrar al documento
+
+Version 1.7.3 (05-06-2025)
+1.- Control de errores para la nc en cupones
+
+Version 1.7.2 (29-05-2025)
+1.- Correcciones de calculo en el monto de la venta y valores finales en cupon no funcionario NC
+2.- Movimiento de llamado de la funcion de logCupones
+3.- Ajuste a la query de obtencion de datos de Cupones Nc de la venta
+4.- Inserción de campo fecha en facturacion cuando llega vacio 
+
+Version 1.7.1 (27-05-2025)
+1.- Agregada validacion para permitir solo una entrada/salida por dia 
+2.- Agregada validacion de campos tipo de cupon en la tabla de configuracion
+
+Version 1.7 (26-05-2025)
+1.- Cambio completo de integracion cupones no funcionario
+2.- Permite el ingreso de orden de compra
+
+Version 1.6.9.1 (19-05-2025)
+1.- Reduccion en uno del largo de DNI admitido
+
+Version 1.6.9 (15-05-2025)
+1.- Agregado control cuando el facturador no retorna mensaje
+
+Versión 1.6.8 (12-05-2025)
+1.- Corrección campos vacios al buscar documento de referencia en NC
+
+Version 1.6.7 (09-05-2025)
+1.- Se agrega validacion para solo aceptar numeros en el campo de folio en las transferencias
+
+Version 1.6.6 (29-04-2025)
+1.- Se cambia el codigo de SAS, con el que se realiza la validación al momento de realizar una transferencia hacia SAS
+
+Version 1.6.5 (255-04-2025)
+1.- Agregado log de venta , facturacion y dev 
+
+Version 1.6.4 (22-04-2025)
+1.- Agregado log de venta y log de cupones
+2.- Correccion implementación cupones no funcionario
+3.- Agregado control de error de comunicación con el facturador con guardado de documento con facturación manual
+
+Version 1.6.3 (01-04-2025)
+1.- Agregado insercion de tender por api.php cuando no se puede agregar una retencion por el servicio de prism
+
+Version 1.6.2 (27-03-2025)
+1.- Se implementa busqueda de datos de facturacion por api para ventas desde hq
+
+Version 1.6.1 (20-03-2025)
+1.- Se modifica busqueda de articulos en RS para dejar de buscar por Description2 y agregar un nuevo filtro por to_char(i.upc) = LTRIM('$sku', '0') 
+
+Version 1.6 (20-03-2025)
+1.- Correccion control de cupones con 0 cupones
+
+Version 1.5 (19-03-2025)
+1.- Descuento de funcionario
+	1.1.- Se elimina validación de campo de mail y dni(según corresponda) para desc funcionario, 
+	ya que validación corresponde al servicio de promociones.
+	1.2.- Se agrega corrección para que se guarda el codigo de cupón funcionario en vta y dev
+	junto con cambio en la fecha que se envia al servicio de promociones donde se envia la fecha actual y no la fecha del document created_datetime
+2.- Sección de en la sessión de cliente en el proceso de vta.
+	2.1.- Cambio control de error en la busqueda de tipo (adress, mail, phono)
+	2.2.- Cambio en el mensaje de error, cuando ya existe un mail ingresado
+	2.3.- Cambio en setear un nuevo cliente, para dejarlo activo en la busqueda
+	
+Version 1.4.6 (13-03-2025)
+- Inserción directa de los campos para facturación 
+
+Version 1.4.5 (07-03-2025)
+- El campo ciudad ahora se puede rellenar si no lo encuentra el api del google
+
+Version 1.4.4 (06-03-2025)
+- Correccion tomar valores del documento de referencia para facturacion de nc para tarjetas manuales y mercado pago
+
+Version 1.4.3 (05-03-2025)
+- Agregada validación adicional en devoluciones para controlar que prism no haga nada en la seleccion de documentos sin conexion a HQ
+- Correccion busqueda de medio de pago en nc
+
+Version 1.4.2 (04-03-2025)
+- Permite documentos rpro9 sin datos de refencia como una NC sin referencia
+- Se corrige pais en api de Google para direcciones
+- Se cambia largo de validacion de cedula desde 10 a 13 digitos (Alex)
+
+Version 1.4.1 (28-02-2025)
+- Corrección campo por parametrica monto retencion
+- Validación extra de monto y tipo de documento antes de facturar
+
+Version 1.4.0 (27-02-2025)
+- Cambio en X para actualización de nombres de tenders
+
+Version 1.3.9 (25-02-2025)
+- Se corrige error al buscar documentos de RPRO9
+
+Version 1.3.8 (25-02-2025)
+- Cambio de tradicción de etiquetas
+- Desactivada opcion en X
+- Cambio en query para RPRO9 para que devuelva la fecha de creación cuando no tenga la fecha de referncia
+
+Version 1.3.7 (19-02-2025)
+- Corrección de funcionamiento botón Tomar al cambiar entre tipos de pago
+- Tipo de Pago "Tarjetas" queda por defecto en seleccionable
+
+Version 1.3.6 (19-02-2025)
+-Parametrización de ip RPRO9 por configuración
+
+Version 1.3.5 (12-02-2025)
+-Cambio de guardado de fecha de facturación
+-Agregada logica de verificación de bandera para aceptar campos de referencia vacios para NC Sin referencia desde RPRO9
+
+Version 1.3.4 (11-02-2025)
+-Agregado obtencion de datos de referencia para rpro9
+-Guardado de datos de referencia para la facturación de NC de un documento rpro9
+-Correccion mensaje de error para coordenadas incoreccetas en transferencia a ST
+-No se puede finalizar una facturación si da error, incluso con folio generado
+
+Version 1.3.3 (10-02-2025)
+-Cambio en la query de busqueda de empleado por defecto
+
+Version 1.3.2 (06-02-2025)
+-Control de errores para obtencion de campos de folios
+
+Version 1.3.1 (06-02-2025)
+-Guardado de campos rango de folio y folio en document al finalizar la transaccion
+
+Version 1.3 (06-02-2025)
+-Cambio de logica de devolución a ST al modulo de transferencias
+
+Version 1.2 (05-02-2025)
+-Actualización generación reporte X/Z
+
+Version 1.1 (03-02-2025)
+-Version inicial en produccion para inicio de Pilotos
+
+
+Versión 1 Colombia 29-01-2025
+- Cambios de capacitación

@@ -1,0 +1,79 @@
+<div class="row form-group">
+<!--
+==============================================================================================================
+
+Copyright (c) 2020 Retail Pro International, LLC. - All Rights Reserved.
+This source code is Proprietary and Confidential Information of Retail Pro International, LLC.
+
+==============================================================================================================
+-->
+
+  <div class="col-xs-12"  ng-controller="ValidarClienteCtrl">
+    <label id="info1Label2" class="control-label" ng-init="cambiarDNI()">DNI</label>
+    <input id="info1" name="info1" maxlength="20" type="text" class="form-control" data-permission="{{field.perm2customerseditinfomarkfields}}" ng-required="field.required" ng-model="field.service.active.info1" ng-blur="FormatearInfo1()">
+  </div>
+
+  <div class="col-xs-6"  ng-controller="ValidarClienteCtrl">
+    <label id="info1Label3" class="control-label">Aplica retención</label>
+    <select name="info4" class="form-control" ng-disabled="false" data-permission="{{field.perm2customerseditinfomarkfields}}" ng-required="field.required" ng-model="field.service.active.udf4string"  ng-change="sinRetenciones()">
+        <option value="N" selected>No</option>                  
+				<option value="S" >Si</option>
+      </select>
+  </div>
+
+  <div class="col-xs-6"  ng-controller="ValidarClienteCtrl" ng-show="field.service.active.udf4string == 'S'">
+    <label id="info1Label4" class="control-label">Régimen Fiscal:</label>
+    <select name="info5" class="form-control" ng-disabled="false" data-permission="{{field.perm2customerseditinfomarkfields}}" ng-required="field.required" ng-model="field.service.active.udf5string">
+        <option value="Reg01" >Régimen Común</option>
+        <option value="Reg02" >Regimen Simplificado</option>
+        <option value="Reg03" >Regimen Especial</option>
+      </select>
+  </div>
+
+  <div class="col-xs-12" style="margin-top: 5px"  ng-controller="ValidarClienteCtrl" ng-init="cargarRetenciones()" ng-show="field.service.active.udf4string == 'S'">
+    <label class="control-label">Tipo de retención</label>
+    <div class="col-xs-12" style="margin-top: 5px">
+      <label>
+        <input 
+          type="checkbox" 
+          id="AgenteRetenedor02cust" 
+          name="AgenteRetenedorCust[]" 
+          value="02" 
+          style="margin-right: 5px;"
+          ng-model="retenedor02"
+          ng-change="retencionChange('02', retenedor02)"
+        >
+        Retenedor En la Fuente
+      </label>
+      <br>
+      <label>
+        <input 
+          type="checkbox" 
+          id="AgenteRetenedor03cust" 
+          name="AgenteRetenedorCust[]" 
+          value="03" 
+          style="margin-right: 5px;"
+          ng-model="retenedor03"
+          ng-change="retencionChange('03', retenedor03)"
+        >
+        Retenedor De IVA
+      </label>
+      <br>
+      <label>
+        <input 
+          type="checkbox" 
+          id="AgenteRetenedor04cust" 
+          name="AgenteRetenedorCust[]" 
+          value="04" 
+          style="margin-right: 5px;"
+          ng-model="retenedor04"
+          ng-change="retencionChange('04', retenedor04)"
+        >
+        Retenedor De ICA
+      </label>
+    </div>
+
+  </div>
+
+
+</div>

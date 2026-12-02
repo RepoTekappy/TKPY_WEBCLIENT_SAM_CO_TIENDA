@@ -1,0 +1,86 @@
+
+
+<div class="modal-header">
+  <h3>{{modalOptions.headerText}}</h3>
+</div>
+<div class="modal-body"   ng-controller="ItemReturnIRSCtrl" ng-init="loadStores()">
+  <p>{{modalOptions.bodyText1}}</p>
+  <table cellpadding=1 cellspacin=1 border=0  with="100%">
+      <tr>
+          <td style='background-color:black;color:white' width="25%" >Folio</td>
+          <td style='background-color:black;color:white'  width="25%">Tipo Documento</td>
+          <td style='background-color:black;color:white'  width="25%">Tienda</td>
+          <td style='background-color:black;color:white'  width="25%">Fecha</td>
+      </tr>
+      <tr>
+        <td>
+          <input style="height:30px;width:100%;padding:center;" type="text"  width="20px"  ng-model="FolioFactOrg" id="FolioFactOrg"/>
+        </td>
+        <td>
+          <select style="height:30px;width:100%;padding:center;" ng-model="TipoDocOrig" id="TipoDocOrig" class="form-control ng-pristine ng-untouched ng-valid ng-not-empty">
+            <option label="00 Factura Elect." value="00 Factura Elect." selected="selected">00 Factura Elect.</option>
+			<option label="98 Ticket Venta" value="98 Ticket Venta" selected="selected">98 Ticket Venta</option>
+			<option label="99 Factura Venta" value="99 Factura Venta" selected="selected">99 Factura Venta</option>
+		
+          </select>
+        </td>
+        <td>
+          <select style="height:30px;width:100%;padding:center;" id="Tienda" name="Tienda" class="form-control" ng-disabled="false" ng-model="Tienda" class="form-control ng-pristine ng-untouched ng-valid ng-not-empty">
+			<option label="001-UNICENTRO BOGOTA" value="001" >001-UNICENTRO BOGOTA</option>
+<option label="003-SANTA FE MEDELLIN" value="003" >003-SANTA FE MEDELLIN</option>
+<option label="004-EL TESORO MEDELLIN" value="004" >004-EL TESORO MEDELLIN</option>
+<option label="006-SAS" value="006" >006-SAS</option>
+<option label="007-E-Commerce" value="007" >007-E-Commerce</option>
+<option label="011-SERREZUELA CARTAGENA" value="011" >011-SERREZUELA CARTAGENA</option>
+<option label="012-CHIPICHAPE CALI" value="012" >012-CHIPICHAPE CALI</option>
+<option label="013-TITAN PLAZA BOGOTA" value="013" >013-TITAN PLAZA BOGOTA</option>
+<option label="014-KIOSKO SAMSONITE" value="014" >014-KIOSKO SAMSONITE</option>
+<option label="015-CACIQUE BUCARAMANGA" value="015" >015-CACIQUE BUCARAMANGA</option>
+<option label="016-ANDINO" value="016" >016-ANDINO</option>
+<option label="103-UNICENTRO CALI" value="103" >103-UNICENTRO CALI</option>
+<option label="104-OUTLET AMERICAS" value="104" >104-OUTLET AMERICAS</option>
+<option label="106-FONTANAR" value="106" >106-FONTANAR</option>
+<option label="107-SANTAFE SEGUNDO PISO" value="107" >107-SANTAFE SEGUNDO PISO</option>
+<option label="110-JARDIN PLAZA CALI" value="110" >110-JARDIN PLAZA CALI</option>
+<option label="111-GRAN ESTACION BOGOTA" value="111" >111-GRAN ESTACION BOGOTA</option>
+<option label="112-OUTLET PLAZA BOGOTA" value="112" >112-OUTLET PLAZA BOGOTA</option>
+<option label="113-BUENAVISTA II BARRANQUILLA" value="113" >113-BUENAVISTA II BARRANQUILLA</option>
+<option label="114-VENTAS ESPECIALES BOG" value="114" >114-VENTAS ESPECIALES BOG</option>
+<option label="115-PARQUE LA COLINA BOG" value="115" >115-PARQUE LA COLINA BOG</option>
+<option label="116-CENTRO MAYOR BOG" value="116" >116-CENTRO MAYOR BOG</option>
+<option label="117-PLAZA AMERICAS BOG" value="117" >117-PLAZA AMERICAS BOG</option>
+<option label="118-MAYORCA MED" value="118" >118-MAYORCA MED</option>
+<option label="119-PLAZA CLARO BOG" value="119" >119-PLAZA CLARO BOG</option>
+<option label="120-UNICO OUTLET CALI" value="120" >120-UNICO OUTLET CALI</option>
+<option label="121-UNICO OUTLET BARRANQUILLA" value="121" >121-UNICO OUTLET BARRANQUILLA</option>
+<option label="122-PARQUE CARACOLI BUCARAMANGA" value="122" >122-PARQUE CARACOLI BUCARAMANGA</option>
+          </select>
+        </td>
+        <td>
+          <input style="height:30px;width:100%;padding:center;" type="date" id="start" name="fechaOrig" ng-model="fechaOrig" width="100" 
+            value="{{modalOptions.Date}}"
+            min="2010-01-01" >
+        </td>
+      </tr>
+      <tr>
+        <td colspan="3"><font color="red">{{modalOptions.errorValidacion}}</td>
+        <td align="right"><button type="button" class="btn btn-primary" data-ng-click="modalOptions.buscar(FolioFactOrg,TipoDocOrig,fechaOrig,Tienda);">Buscar</button></td>
+      </tr>
+      <tr>
+        <td colspan="3" ng-bind-html="formattedMessage">
+          <div id="textboxIRS-container">
+            {{modalOptions.ItemsIRS}}
+          </div>
+        </td>
+      </tr>
+  </table>
+  
+    
+   
+</div>
+<div class="modal-footer">
+  <button type="button" class="btn" 
+          data-ng-click="modalOptions.close()">{{modalOptions.closeButtonText}}</button>
+  <button id="continuarBtn" class="btn btn-primary" 
+          data-ng-click="modalOptions.ok();">{{modalOptions.actionButtonText}}</button>
+</div>
