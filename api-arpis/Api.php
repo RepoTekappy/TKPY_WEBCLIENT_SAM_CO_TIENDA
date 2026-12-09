@@ -104,8 +104,377 @@ class Api extends Rest
 			echo 'Falló la conexión: ' . $e->getMessage();  
 		}  
 	}
-	
-	
+
+	// =====================================================================================
+	// RPRO9: ORIGEN CONFIGURABLE (ORACLE / SQLSERVER)
+	// Configuracion en REPORTUSER.TKP_CONFIGURACION_PRISM (BD local de la tienda), ACTIVO = 1:
+	//   RPRO9_ORIGEN           ORACLE | SQLSERVER   (sin fila o ACTIVO <> 1 => ORACLE, comportamiento anterior)
+	//   RPRO9_ORACLE_IP        IP Oracle RPro9      (CO: si no existe se usa IP_RPRO9, igual que antes)
+	//   RPRO9_SQLSRV_SERVIDOR  / RPRO9_SQLSRV_PUERTO / RPRO9_SQLSRV_BD
+	//   RPRO9_SQLSRV_USUARIO   / RPRO9_SQLSRV_PASSWORD  (aceptan valor encriptado {..} igual que getVar, o texto plano)
+	//   RPRO9_SQLSRV_ODBC_DRIVER  driver ODBC a usar (default "SQL Server", incluido en Windows)
+	// SQL Server: usa la primera extension PHP disponible, sin instalar nada adicional:
+	//   1) pdo_sqlsrv  2) pdo_odbc  3) odbc   (con el driver ODBC "SQL Server" que trae Windows)
+	// =====================================================================================
+	private $_cfgRpro9 = null;
+	private $_pdoRpro9 = null;
+	private $_intentosRpro9 = array();
+
+	private function getConfigRpro9() {
+		if ($this->_cfgRpro9 !== null) {
+			return $this->_cfgRpro9;
+		}
+		$cfg = array(
+			'RPRO9_ORIGEN'          => 'ORACLE',
+			'RPRO9_ORACLE_IP'       => '',
+			'RPRO9_SQLSRV_SERVIDOR' => '',
+			'RPRO9_SQLSRV_PUERTO'   => '1433',
+			'RPRO9_SQLSRV_BD'       => '',
+			'RPRO9_SQLSRV_USUARIO'  => '',
+			'RPRO9_SQLSRV_PASSWORD' => '',
+			'RPRO9_SQLSRV_ODBC_DRIVER' => 'SQL Server'
+		);
+		try {
+			$conn = $this->conectarDBOracle();
+			if ($conn) {
+				$sql = "SELECT NOMBRE_CONFIGURACION, VALOR FROM REPORTUSER.TKP_CONFIGURACION_PRISM
+						WHERE ACTIVO = 1 AND NOMBRE_CONFIGURACION IN ('" . implode("','", array_keys($cfg)) . "')";
+				$stid = oci_parse($conn, $sql);
+				if ($stid && @oci_execute($stid)) {
+					while ($row = oci_fetch_assoc($stid)) {
+						$k = strtoupper(trim($row['NOMBRE_CONFIGURACION']));
+						if (array_key_exists($k, $cfg) && $row['VALOR'] !== null && trim($row['VALOR']) !== '') {
+							$cfg[$k] = trim($row['VALOR']);
+						}
+					}
+				} else {
+					$this->escribe_log("Rpro9", "No se pudo leer TKP_CONFIGURACION_PRISM, se usa ORACLE por defecto");
+				}
+			}
+		} catch (Exception $e) {
+			$this->escribe_log("Rpro9", "Error leyendo configuracion: " . $e->getMessage());
+		}
+		// CO: la IP de Oracle RPro9 se sigue leyendo de IP_RPRO9 (misma consulta de siempre: getConfiguracionParamPRISM)
+		if ($cfg['RPRO9_ORACLE_IP'] === '') {
+			try {
+				$ipJson = json_decode((string)$this->getConfiguracionParamPRISM("IP_RPRO9"), true);
+				if (is_array($ipJson) && isset($ipJson[0]['VALOR']) && trim($ipJson[0]['VALOR']) !== '') {
+					$cfg['RPRO9_ORACLE_IP'] = trim($ipJson[0]['VALOR']);
+				}
+			} catch (Exception $e) {
+				$this->escribe_log("Rpro9", "Error leyendo IP_RPRO9: " . $e->getMessage());
+			}
+		}
+		$cfg['RPRO9_ORIGEN'] = strtoupper($cfg['RPRO9_ORIGEN']);
+		if ($cfg['RPRO9_ORIGEN'] !== 'SQLSERVER') {
+			$cfg['RPRO9_ORIGEN'] = 'ORACLE';
+		}
+		$this->_cfgRpro9 = $cfg;
+		return $cfg;
+	}
+
+	// Valor encriptado {...} (mismo formato que getVar) o texto plano
+	private function valorConfigSeguro($valor) {
+		$valor = trim((string)$valor);
+		if (strlen($valor) > 2 && $valor[0] === '{' && substr($valor, -1) === '}') {
+			$dec = $this->getVar($valor);
+			return ($dec === null) ? '' : $dec;
+		}
+		return $valor;
+	}
+
+	private function pdoConsultarRpro9($pdo, $sql, $params) {
+		$stmt = $pdo->prepare($sql);
+		$stmt->execute(array_values($params));
+		return $stmt->fetchAll(PDO::FETCH_ASSOC);
+	}
+
+	// Ejecuta $sql (parametros ?) en el SQL Server de RPro9 con la primera extension disponible.
+	// Devuelve las filas o lanza Exception con el detalle de cada intento.
+	private function ejecutarSqlServerRpro9($sql, $params) {
+		$cfg = $this->getConfigRpro9();
+		$servidor = $cfg['RPRO9_SQLSRV_SERVIDOR'];
+		$puerto   = preg_replace('/[^0-9]/', '', $cfg['RPRO9_SQLSRV_PUERTO']);
+		$bd       = $cfg['RPRO9_SQLSRV_BD'];
+		$usuario  = $this->valorConfigSeguro($cfg['RPRO9_SQLSRV_USUARIO']);
+		$password = $this->valorConfigSeguro($cfg['RPRO9_SQLSRV_PASSWORD']);
+		$driver   = str_replace(array('{', '}'), '', $cfg['RPRO9_SQLSRV_ODBC_DRIVER']);
+		if ($servidor === '' || $bd === '' || $usuario === '') {
+			throw new Exception('Configuracion SQL Server RPro9 incompleta en TKP_CONFIGURACION_PRISM');
+		}
+		$servidorPuerto = $servidor . ($puerto !== '' ? ',' . $puerto : '');
+		$dsnOdbc = 'Driver={' . $driver . '};Server=' . $servidorPuerto . ';Database=' . $bd . ';';
+		if (stripos($driver, 'ODBC Driver') !== false) {
+			$dsnOdbc .= 'TrustServerCertificate=yes;';
+		}
+		$errores = array();
+		$this->_intentosRpro9 = array();
+
+		// 1) pdo_sqlsrv (Microsoft Drivers for PHP), si existe
+		if (extension_loaded('pdo_sqlsrv')) {
+			try {
+				if ($this->_pdoRpro9 === null) {
+					$this->_pdoRpro9 = new PDO("sqlsrv:Server=" . $servidorPuerto . ";Database=" . $bd . ";LoginTimeout=10;TrustServerCertificate=1",
+						$usuario, $password, array(
+							PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+							PDO::SQLSRV_ATTR_ENCODING => PDO::SQLSRV_ENCODING_UTF8
+						));
+				}
+				return $this->pdoConsultarRpro9($this->_pdoRpro9, $sql, $params);
+			} catch (Exception $e) {
+				$this->_pdoRpro9 = null;
+				$errores[] = 'pdo_sqlsrv: ' . $e->getMessage();
+				$this->agregarIntentoRpro9('pdo_sqlsrv', $e);
+			}
+		}
+
+		// 2) pdo_odbc (incluida en PHP para Windows)
+		if (extension_loaded('pdo_odbc')) {
+			try {
+				if ($this->_pdoRpro9 === null) {
+					$this->_pdoRpro9 = new PDO('odbc:' . $dsnOdbc, $usuario, $password, array(
+						PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
+					));
+				}
+				return $this->pdoConsultarRpro9($this->_pdoRpro9, $sql, $params);
+			} catch (Exception $e) {
+				$this->_pdoRpro9 = null;
+				$errores[] = 'pdo_odbc: ' . $e->getMessage();
+				$this->agregarIntentoRpro9('pdo_odbc', $e);
+			}
+		}
+
+		// 3) odbc (funciones odbc_*)
+		if (function_exists('odbc_connect')) {
+			foreach ($params as $p) {
+				// odbc_execute toma como NOMBRE DE ARCHIVO un parametro entre comillas simples
+				$p = (string)$p;
+				if (strlen($p) > 1 && $p[0] === "'" && substr($p, -1) === "'") {
+					throw new Exception('Parametro no permitido');
+				}
+			}
+			$conn = @odbc_connect($dsnOdbc, $usuario, $password);
+			if (!$conn) {
+				$errores[] = 'odbc: ' . odbc_errormsg();
+				$this->_intentosRpro9[] = array('extension' => 'odbc (conexion)', 'sqlstate' => odbc_error(), 'codigo' => '', 'mensaje' => odbc_errormsg());
+			} else {
+				$stmt = @odbc_prepare($conn, $sql);
+				if ($stmt && @odbc_execute($stmt, array_values($params))) {
+					$rows = array();
+					while ($row = odbc_fetch_array($stmt)) {
+						$rows[] = $row;
+					}
+					odbc_close($conn);
+					return $rows;
+				}
+				$errores[] = 'odbc: ' . odbc_errormsg($conn);
+				$this->_intentosRpro9[] = array('extension' => 'odbc (consulta)', 'sqlstate' => odbc_error($conn), 'codigo' => '', 'mensaje' => odbc_errormsg($conn));
+				odbc_close($conn);
+			}
+		}
+
+		if (count($errores) === 0) {
+			$this->_intentosRpro9[] = array('extension' => '(ninguna)', 'sqlstate' => 'SIN_EXTENSION', 'codigo' => '',
+				'mensaje' => 'PHP no tiene habilitada pdo_sqlsrv, pdo_odbc ni odbc');
+			throw new Exception('PHP no tiene habilitada ninguna extension para SQL Server (pdo_sqlsrv, pdo_odbc u odbc)');
+		}
+		throw new Exception(implode(' | ', $errores));
+	}
+
+	// Texto devuelto por drivers de Windows (Windows-1252) -> UTF-8
+	private function aUtf8Rpro9($v) {
+		$v = (string)$v;
+		if ($v === '' || preg_match('//u', $v)) {
+			return $v;
+		}
+		$conv = function_exists('iconv') ? @iconv('Windows-1252', 'UTF-8//IGNORE', $v) : false;
+		if ($conv === false && function_exists('mb_convert_encoding')) {
+			$conv = @mb_convert_encoding($v, 'UTF-8', 'Windows-1252');
+		}
+		return ($conv !== false && $conv !== null) ? $conv : preg_replace('/[\x80-\xFF]/', '?', $v);
+	}
+
+	private function agregarIntentoRpro9($extension, $e) {
+		$info = ($e instanceof PDOException && is_array($e->errorInfo)) ? $e->errorInfo : array();
+		$sqlstate = isset($info[0]) && $info[0] !== '' ? $info[0] : (string)$e->getCode();
+		if ($sqlstate === '' || $sqlstate === '0') {
+			if (preg_match('/SQLSTATE\[([0-9A-Z]{5})\]/', $e->getMessage(), $m)) {
+				$sqlstate = $m[1];
+			}
+		}
+		$this->_intentosRpro9[] = array(
+			'extension' => $extension,
+			'sqlstate'  => $sqlstate,
+			'codigo'    => isset($info[1]) ? (string)$info[1] : '',
+			'mensaje'   => $e->getMessage()
+		);
+	}
+
+	private function diagnosticoRpro9($sqlstate, $mensaje) {
+		$m = strtolower($mensaje);
+		if (strpos($m, 'ssl') !== false || strpos($m, 'tls') !== false || strpos($m, 'security') !== false || strpos($m, 'seguridad') !== false) {
+			return 'Falla de cifrado/TLS entre la tienda y el SQL Server (driver ODBC de Windows antiguo vs. protocolo exigido por el servidor).';
+		}
+		switch (strtoupper((string)$sqlstate)) {
+			case '28000':
+				return 'SQL Server RECHAZO EL LOGIN (error 18456). La red y el driver funcionan: el servidor respondio. '
+					. 'Causas: contrasena distinta, trigger de login que filtra por IP/equipo/aplicacion, DENY CONNECT SQL, '
+					. 'o sin acceso a la base por defecto. Revisar ERRORLOG del SQL Server (xp_readerrorlog 0,1,N\'18456\') '
+					. 'a la hora de este registro: ahi figura el State y [CLIENT: IP de esta tienda].';
+			case '08001':
+			case '08S01':
+				return 'No hay conexion de red con el SQL Server (IP/puerto incorrecto, firewall o servicio detenido).';
+			case '08004':
+				return 'El servidor rechazo la conexion (base de datos no disponible o sin acceso).';
+			case 'IM002':
+				return 'No existe el driver ODBC indicado en RPRO9_SQLSRV_ODBC_DRIVER en este equipo.';
+			case 'HYT00':
+			case 'HYT01':
+				return 'Tiempo de espera agotado al conectar o consultar.';
+			case '42S02':
+			case 'S0002':
+				return 'La tabla consultada no existe en la base destino (revisar esquema cms en RP9_BACKUP).';
+			case '42000':
+			case '37000':
+				return 'Error de sintaxis o falta de permiso SELECT sobre las tablas (revisar db_datareader).';
+			case 'SIN_EXTENSION':
+				return 'Habilitar en php.ini extension=pdo_odbc (o odbc) y reiniciar Apache. No requiere instalar nada.';
+			case 'CONFIG':
+				return 'Completar RPRO9_SQLSRV_SERVIDOR / _BD / _USUARIO en REPORTUSER.TKP_CONFIGURACION_PRISM.';
+		}
+		return 'Ver mensaje del intento.';
+	}
+
+	// Escribe en Logs/AAAAMMDD_Rpro9.log un bloque autocontenido para reportar el error
+	private function registrarErrorRpro9($origenBd, $sql, $params, $mensajeGeneral) {
+		$ref = strtoupper(substr(md5(uniqid('', true)), 0, 8));
+		try {
+			$cfg = $this->getConfigRpro9();
+			$llamador = '';
+			foreach (debug_backtrace() as $f) {
+				if (isset($f['function']) && !in_array($f['function'], array('registrarErrorRpro9', 'consultarRpro9', 'call_user_func', 'call_user_func_array', 'invokeArgs'))) {
+					$llamador = $f['function'];
+					break;
+				}
+			}
+			$pass = $this->valorConfigSeguro($cfg['RPRO9_SQLSRV_PASSWORD']);
+			$pdoDrivers = class_exists('PDO') ? implode(', ', PDO::getAvailableDrivers()) : '(sin PDO)';
+			$sep = str_repeat('=', 90);
+			$l = array();
+			$l[] = $sep;
+			$l[] = 'ERROR RPRO9   ref: ' . $ref;
+			$l[] = $sep;
+			$l[] = 'Fecha/hora         : ' . date('Y-m-d H:i:s T (P)');
+			$l[] = 'Endpoint           : api-arpis/Api.php?url=' . (isset($_REQUEST['url']) ? $_REQUEST['url'] : '') . '  (funcion ' . $llamador . ')';
+			$l[] = 'Equipo tienda      : ' . gethostname() . '  IP servidor ' . (isset($_SERVER['SERVER_ADDR']) ? $_SERVER['SERVER_ADDR'] : '?')
+				. '  IP POS cliente ' . (isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '?');
+			$l[] = 'Sistema / PHP      : ' . php_uname('s r v') . ' | PHP ' . PHP_VERSION . ' ' . (PHP_INT_SIZE * 8) . ' bits '
+				. ((defined('ZEND_THREAD_SAFE') && ZEND_THREAD_SAFE) ? 'TS' : 'NTS');
+			$l[] = 'Extensiones        : pdo_sqlsrv=' . (extension_loaded('pdo_sqlsrv') ? 'SI' : 'NO')
+				. ' pdo_odbc=' . (extension_loaded('pdo_odbc') ? 'SI' : 'NO')
+				. ' odbc=' . (function_exists('odbc_connect') ? 'SI' : 'NO') . ' | PDO drivers: ' . $pdoDrivers;
+			$l[] = 'Origen configurado : ' . $cfg['RPRO9_ORIGEN'];
+			if ($origenBd === 'SQLSERVER') {
+				$l[] = 'Destino SQL Server : ' . $cfg['RPRO9_SQLSRV_SERVIDOR'] . ',' . $cfg['RPRO9_SQLSRV_PUERTO']
+					. '  BD ' . $cfg['RPRO9_SQLSRV_BD'] . '  driver ODBC {' . $cfg['RPRO9_SQLSRV_ODBC_DRIVER'] . '}';
+				$l[] = 'Usuario            : ' . $this->valorConfigSeguro($cfg['RPRO9_SQLSRV_USUARIO'])
+					. '  (password configurada: ' . ($pass === '' ? 'NO / no se pudo desencriptar' : 'SI, ' . strlen($pass) . ' caracteres') . ')';
+			} else {
+				$l[] = 'Destino Oracle     : ' . $cfg['RPRO9_ORACLE_IP'] . ':1521/RPROODS';
+			}
+			$l[] = 'SQL                : ' . trim(preg_replace('/\s+/', ' ', $sql));
+			$l[] = 'Parametros         : ' . json_encode(array_values($params));
+			$intentos = ($origenBd === 'SQLSERVER') ? $this->_intentosRpro9 : array();
+			if ($origenBd !== 'SQLSERVER' || count($intentos) === 0) {
+				$intentos[] = array('extension' => ($origenBd === 'SQLSERVER' ? '-' : 'oci8'), 'sqlstate' => ($origenBd === 'SQLSERVER' && stripos($mensajeGeneral, 'incompleta') !== false ? 'CONFIG' : ''), 'codigo' => '', 'mensaje' => $mensajeGeneral);
+			}
+			$n = 1;
+			foreach ($intentos as $it) {
+				$l[] = 'Intento ' . $n . '          : ' . $it['extension']
+					. ' | SQLSTATE ' . ($it['sqlstate'] !== '' ? $it['sqlstate'] : '-')
+					. ($it['codigo'] !== '' ? ' | codigo nativo ' . $it['codigo'] : '');
+				$l[] = '  Mensaje          : ' . trim(preg_replace('/\s+/', ' ', $this->aUtf8Rpro9($it['mensaje'])));
+				$l[] = '  Diagnostico      : ' . $this->diagnosticoRpro9($it['sqlstate'], $it['mensaje']);
+				$n++;
+			}
+			$l[] = $sep;
+			$this->escribe_log("Rpro9", "\r\n" . implode("\r\n", $l));
+		} catch (Exception $e) {
+			$this->escribe_log("Rpro9", "ERROR RPRO9 ref " . $ref . ": " . $mensajeGeneral . " (no se pudo armar el detalle: " . $e->getMessage() . ")");
+		}
+		return $ref;
+	}
+
+	// Deja las filas de SQL Server con el mismo formato que entrega OCI:
+	// claves en MAYUSCULA y valores como string, sin ceros decimales de relleno (12990.0000 -> 12990)
+	private function normalizarFilasSqlServer($rows) {
+		$salida = array();
+		foreach ($rows as $row) {
+			$fila = array();
+			foreach ($row as $k => $v) {
+				if ($v !== null) {
+					$v = (string)$v;
+					if ($v !== '' && !preg_match('//u', $v)) {
+						$conv = function_exists('iconv') ? @iconv('Windows-1252', 'UTF-8//IGNORE', $v) : false;
+						if ($conv === false && function_exists('mb_convert_encoding')) {
+							$conv = @mb_convert_encoding($v, 'UTF-8', 'Windows-1252');
+						}
+						if ($conv !== false && $conv !== null) {
+							$v = $conv;
+						}
+					}
+					if (preg_match('/^-?[0-9]*\.[0-9]+$/', $v)) {
+						$v = rtrim(rtrim($v, '0'), '.');
+						if ($v === '' || $v === '-') {
+							$v = '0';
+						}
+					}
+				}
+				$fila[strtoupper($k)] = $v;
+			}
+			$salida[] = $fila;
+		}
+		return $salida;
+	}
+
+	// Ejecuta una consulta en RPro9 segun RPRO9_ORIGEN.
+	//   $sqlOracle     : SQL Oracle original (sin cambios respecto a la version anterior)
+	//   $sqlSqlServer  : version T-SQL parametrizada con ?
+	//   $params        : parametros para la version SQL Server
+	// Devuelve array('ok' => bool, 'rows' => array de filas asociativas, 'msg' => string)
+	private function consultarRpro9($sqlOracle, $sqlSqlServer, $params = array()) {
+		$cfg = $this->getConfigRpro9();
+
+		if ($cfg['RPRO9_ORIGEN'] === 'SQLSERVER') {
+			try {
+				$rows = $this->ejecutarSqlServerRpro9($sqlSqlServer, $params);
+				return array('ok' => true, 'rows' => $this->normalizarFilasSqlServer($rows), 'msg' => '');
+			} catch (Exception $e) {
+				$ref = $this->registrarErrorRpro9('SQLSERVER', $sqlSqlServer, $params, $this->aUtf8Rpro9($e->getMessage()));
+				return array('ok' => false, 'rows' => array(), 'msg' => 'Error SQL Server RPro9: ' . $this->aUtf8Rpro9($e->getMessage()) . ' (ref ' . $ref . ', ver api-arpis/Logs/' . date('Ymd') . '_Rpro9.log)');
+			}
+		}
+
+		$conn = $this->conectarDBOracleRpro9($cfg['RPRO9_ORACLE_IP']);
+		if (!$conn) {
+			$e = oci_error();
+			$msg = 'No se pudo conectar a Oracle RPro9' . (is_array($e) ? ': ' . $e['message'] : '');
+			$this->registrarErrorRpro9('ORACLE', $sqlOracle, array(), $msg);
+			return array('ok' => false, 'rows' => array(), 'msg' => $msg);
+		}
+		$stid = oci_parse($conn, $sqlOracle);
+		$r = oci_execute($stid);
+		if (!$r) {
+			$e = oci_error($stid);
+			$this->registrarErrorRpro9('ORACLE', $sqlOracle, array(), $e['message']);
+			return array('ok' => false, 'rows' => array(), 'msg' => $e['message']);
+		}
+		$rows = array();
+		oci_fetch_all($stid, $rows, null, null, OCI_FETCHSTATEMENT_BY_ROW);
+		return array('ok' => true, 'rows' => $rows, 'msg' => '');
+	}
+	// ================================= FIN RPRO9 =========================================
+
 	private function devolverError($id) 
 	{  
 		$errores = array
@@ -1689,6 +2058,36 @@ private function getReversaCloudPromoNoFunc()
 		}	
 	}
 	
+	// CO - solo SQL Server: replica en PHP lo que la query Oracle calcula desde CMS.INVC_COMMENT.COMMENTS:
+	//   CUFE_REFERENCIA  = REGEXP_SUBSTR(NVL(COMMENTS,'| |'), '[^|]+', 1, 2)
+	//   FECHA_REFERENCIA = 3er tramo 'YYYY-MM-DD HH24:MI:SS TZH:TZM' -> 'YYYY-MM-DD HH24:MI:SS'; si no hay, CREATED_DATE (YYYY-MM-DD)
+	// Con Oracle las filas no traen TKP_COMMENTS y se devuelven sin cambios.
+	private function completarRefComentarioCO($rows) {
+		foreach ($rows as $i => $row) {
+			if (!array_key_exists('TKP_COMMENTS', $row)) {
+				continue;
+			}
+			$coment = ($row['TKP_COMMENTS'] === null || $row['TKP_COMMENTS'] === '') ? '| |' : (string)$row['TKP_COMMENTS'];
+			$tramos = array_values(array_filter(explode('|', $coment), 'strlen'));
+			$cufe = isset($tramos[1]) ? $tramos[1] : null;
+			$fecha = null;
+			if (isset($tramos[2]) && preg_match('/^(\d{4}-\d{1,2}-\d{1,2})\s+(\d{1,2}:\d{1,2}:\d{1,2})/', trim($tramos[2]), $m)) {
+				$t = strtotime($m[1] . ' ' . $m[2]);
+				if ($t !== false) {
+					$fecha = date('Y-m-d H:i:s', $t);
+				}
+			}
+			if ($fecha === null) {
+				$fecha = $row['TKP_CREATED_DATE'];
+			}
+			unset($row['TKP_COMMENTS'], $row['TKP_CREATED_DATE']);
+			$row['CUFE_REFERENCIA'] = $cufe;
+			$row['FECHA_REFERENCIA'] = $fecha;
+			$rows[$i] = $row;
+		}
+		return $rows;
+	}
+
 	private function getDocumentoRPro9() 
 	{  	
 		try {
@@ -1702,14 +2101,7 @@ private function getReversaCloudPromoNoFunc()
 					$Fecha = $_REQUEST['strFechaFactura'];
 					$Tienda = $_REQUEST['Tienda'];
 					
-				    $jsonResponse = $this->getConfiguracionParamPRISM("IP_RPRO9");
-					
-					//$jsonResponse = $this->getConfiguracionParam("IP_RPRO9");
-					$config = json_decode($jsonResponse, true)[0];
-					
-
-					$conn = $this->conectarDBOracleRpro9($config['VALOR']);
-					$stid = oci_parse($conn, "	select
+					$sqlCabOracle = "	select
 							to_char(i.post_date,'yyyy-mm-dd') FECH_DOC
 							,i.invc_sid SID_DOC
 							,i.fiscal_doc_id NUM_DOC
@@ -1735,14 +2127,36 @@ private function getReversaCloudPromoNoFunc()
 							where i.sbs_no = 2
 							and i.store_no = '$Tienda'
 							and i.fiscal_doc_id = '$Folio'
-							and to_char(i.post_date,'yyyy-mm-dd') = '$Fecha'");
-							
-					$r = oci_execute($stid);
-					if (!$r) {
-						$e = oci_error($stid);  // Para errores de oci_execute, pase el gestor de sentencia
-						$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => $e['message'])), 200); 	
+							and to_char(i.post_date,'yyyy-mm-dd') = '$Fecha'";
+
+					// SQL Server: sin REGEXP_SUBSTR / TO_TIMESTAMP_TZ. Trae COMMENTS y CREATED_DATE y
+					// CUFE_REFERENCIA / FECHA_REFERENCIA se calculan en PHP igual que la query Oracle (completarRefComentarioCO)
+					$sqlCabSqlServer = "SELECT
+							CONVERT(varchar(10), i.post_date, 23) AS FECH_DOC
+							,i.invc_sid AS SID_DOC
+							,i.fiscal_doc_id AS NUM_DOC
+							,'' AS RUC
+							,'' AS NOMBRE
+							,'' AS DIRECCION
+							,s.store_no AS TIENDAORIG
+							,s.store_name AS NOMTIENORIG
+							,c.comments AS TKP_COMMENTS
+							,CONVERT(varchar(10), i.created_date, 23) AS TKP_CREATED_DATE
+							,CONCAT(i.cust_fld, i.fiscal_doc_id) AS DOC_REFERENCIA
+							FROM cms.invoice i
+							INNER JOIN cms.store s ON s.sbs_no = i.sbs_no AND s.store_no = i.store_no
+							LEFT JOIN cms.invc_comment c ON c.invc_sid = i.invc_sid AND c.comment_no = 1
+							WHERE i.sbs_no = 2
+							AND i.store_no = ?
+							AND i.fiscal_doc_id = ?
+							AND CONVERT(varchar(10), i.post_date, 23) = ?";
+
+					$resCab = $this->consultarRpro9($sqlCabOracle, $sqlCabSqlServer, array($Tienda, $Folio, $Fecha));
+					if (!$resCab['ok']) {
+						$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => $resCab['msg'])), 200); 	
 					}
-					$nrows = oci_fetch_all($stid, $res, null, null, OCI_FETCHSTATEMENT_BY_ROW);
+					$res = $this->completarRefComentarioCO($resCab['rows']);
+					$nrows = count($res);
 					if($nrows  > 0)
 					{
 						
@@ -1759,7 +2173,7 @@ private function getReversaCloudPromoNoFunc()
 						$DocRef = $obj_json_cab2["DOC_REFERENCIA"];
 						
 					   
-					   $stid2 = oci_parse($conn, "	select inv.alu CODITEM
+					   $sqlDetOracle = "	select inv.alu CODITEM
 														   ,INV.DESCRIPTION1 NOMBREITEM
 														  ,Round(it.price) PRECIOUNITARIO
 														  ,it.qty CANTIDAD
@@ -1772,14 +2186,27 @@ private function getReversaCloudPromoNoFunc()
 													and it.invc_sid = i.invc_sid
 													and INV.ITEM_SID = IT.ITEM_SID
 													
-													");
-					   
-					   $r2 = oci_execute($stid2);
-						if (!$r2) {
-							$e = oci_error($stid2);  // Para errores de oci_execute, pase el gestor de sentencia
-							$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => $e['message'])), 200); 	
+													";
+
+					   $sqlDetSqlServer = "SELECT inv.alu AS CODITEM
+														,inv.description1 AS NOMBREITEM
+														,ROUND(it.price, 0) AS PRECIOUNITARIO
+														,it.qty AS CANTIDAD
+														,ROUND(it.price * it.qty, 0) AS TOTAL
+													FROM cms.invoice i, cms.invc_item it, cms.invn_sbs inv
+													WHERE i.sbs_no = 2
+													AND i.store_no = ?
+													AND i.fiscal_doc_id = ?
+													AND CONVERT(varchar(10), i.post_date, 23) = ?
+													AND it.invc_sid = i.invc_sid
+													AND inv.item_sid = it.item_sid";
+
+					   $resDet = $this->consultarRpro9($sqlDetOracle, $sqlDetSqlServer, array($Tienda, $Folio, $Fecha));
+						if (!$resDet['ok']) {
+							$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => $resDet['msg'])), 200); 	
 						}
-						$nrows2 = oci_fetch_all($stid2, $res2, null, null, OCI_FETCHSTATEMENT_BY_ROW);
+						$res2 = $resDet['rows'];
+						$nrows2 = count($res2);
 
 						if($nrows2  > 0)
 						{
@@ -2936,28 +3363,22 @@ private function getReversaCloudPromoNoFunc()
 					$this->mostrarRespuesta($this->convertirJson($result),200);
 				}else{
 					//
-					$jsonResponse = $this->getConfiguracionParam("IP_RPRO9");
-					$config = json_decode($jsonResponse, true)[0];
-
-					$conn = $this->conectarDBOracleRpro9($config['VALOR']);
-					$stid = oci_parse($conn, "SELECT tender_type FROM cms.invc_tender WHERE invc_sid = ".$sid."");
-									
-					$r = oci_execute($stid);
-					if (!$r) {
-						$e = oci_error($stid);  // Para errores de oci_execute, pase el gestor de sentencia
-						$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => $e['message'])), 200); 	
+					$resTender = $this->consultarRpro9(
+						"SELECT tender_type FROM cms.invc_tender WHERE invc_sid = ".$sid."",
+						"SELECT tender_type AS TENDER_TYPE FROM cms.invc_tender WHERE invc_sid = ?",
+						array($sid)
+					);
+					if (!$resTender['ok']) {
+						$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => $resTender['msg'])), 200);
 					}
 
 					// Obtener los resultados
-					$result =array();        
-					while($row =oci_fetch_assoc($stid)) {
-						$result[] = $row; 
-					}
+					$result = $resTender['rows'];
 
 					if(count($result) > 0){
 						$this->mostrarRespuesta($this->convertirJson($result),200);
 					}else{
-						$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => $e['message'])), 200); 
+						$this->mostrarRespuesta($this->convertirJson(array('estado' => "error", "msg" => "Documento no encontrado en RPro9")), 200); 
 					}
 				}
 			}
@@ -4105,17 +4526,11 @@ private function getReversaCloudPromoNoFunc()
 
 	private function getFlagRpro9(){
 
-		$jsonResponse = $this->getConfiguracionParamPRISM("IP_RPRO9");
-
-		$config = json_decode($jsonResponse, true)[0];
-
-		$conn = $this->conectarDBOracleRpro9($config['VALOR']);
-
 		$storeno = (int) $_GET['storeno'];
 		$folio = (int) $_GET['folio'];
 		$fecha = $_GET['fecha'];
 
-		$stid = oci_parse($conn, "select v.UDF_VALUE FLAG
+		$sqlFlagOracle = "select v.UDF_VALUE FLAG
 									from cms.invoice i,cms.store s, cms.INVC_SUPPL invs, cms.UDF_VAL v
 									where i.sbs_no = 2
 									and i.store_no = ".$storeno."
@@ -4127,26 +4542,30 @@ private function getReversaCloudPromoNoFunc()
 									and v.UDF_ID = invs.UDF_ID 
 									and v.UDF_VAL_ID = invs.UDF_VAL_ID 
 									AND v.UDF_VALUE = 'NC Electrónica SR' 
-									AND ROWNUM = 1");
-		$r = oci_execute($stid);
+									AND ROWNUM = 1";
 
-		oci_bind_by_name($stid, ":storeno", $storeno, -1, SQLT_INT);
-		oci_bind_by_name($stid, ":folio", $folio, -1, SQLT_INT);
-		oci_bind_by_name($stid, ":fecha", $fecha, -1, SQLT_CHR);
+		// SQL Server: TOP 1 en vez de ROWNUM; 'Electr_nica' evita problemas de codificacion de la o con tilde
+		$sqlFlagSqlServer = "SELECT TOP 1 v.udf_value AS FLAG
+									FROM cms.invoice i, cms.store s, cms.invc_suppl invs, cms.udf_val v
+									WHERE i.sbs_no = 2
+									AND i.store_no = ?
+									AND i.fiscal_doc_id = ?
+									AND CONVERT(varchar(10), i.post_date, 23) = ?
+									AND s.sbs_no = i.sbs_no
+									AND s.store_no = i.store_no
+									AND i.invc_sid = invs.invc_sid
+									AND v.udf_id = invs.udf_id
+									AND v.udf_val_id = invs.udf_val_id
+									AND v.udf_value LIKE 'NC Electr_nica SR'";
 
-		if (!oci_execute($stid)) {
-			$error = oci_error($stid);
+		$resFlag = $this->consultarRpro9($sqlFlagOracle, $sqlFlagSqlServer, array($storeno, $folio, $fecha));
+		if (!$resFlag['ok']) {
 			exit;
 		}
 
 		// Verifica si hay datos
 		$rows = [];
-		$results = array();
-
-		// Recorrer todas las filas
-		while ($row = oci_fetch_assoc($stid)) {
-			$results[] = $row;  // Agregar cada fila al array de resultados
-		}
+		$results = $resFlag['rows'];
 		 // Verificar si hay resultados y devolverlos
 		if (!empty($results)) {
 			$this->mostrarRespuesta($this->convertirJson($results), 200);

@@ -1,4 +1,7 @@
-﻿Version 4.2 (02-12-2026)
+﻿Version 4.3 (09-12-2026)
+Configuracion para trabajar con SQLSERVER para RPRO9
+
+Version 4.2 (02-12-2026)
 Parche para evitar que Prism cambie algun precio en una NC al momento de remover un cliente
 
 Version 4.1 (27-11-2026)

@@ -405,7 +405,7 @@ ButtonHooksManager.addHandler(['before_navPosTenderUpdateOnly','before_navPosTen
 		return promiseIDO;
 	}
 
-	var version_wc = 4.2;
+	var version_wc = 4.3;
 
 	var reqVersion = {
 		url: "/api-arpis/Api.php?url=getVersionWebClient",
