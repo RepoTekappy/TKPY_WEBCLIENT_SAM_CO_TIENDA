@@ -1186,4 +1186,30 @@ var deferred = $q.defer();
 	
 
     
+    // TEKAPPY 15-12-2026: canal de venta y notas de la VENTA ORIGINAL (solo devoluciones).
+    // Consulta api-arpis getDatosVentaOriginal (SELECT por REF_SALE_SID). Se usa en simple-transactions-detailblock-partial.htm
+    $scope.tkpVentaOriginal = { clave: null, cargando: false, encontrado: false, canal: '', notas: '' };
+    $scope.$watch(function () {
+        var d = $scope.document;
+        if (!d || !d.sid || !(d.return_qty || d.has_return)) { return null; }
+        return d.sid + '|' + (d.ref_sale_sid || '');
+    }, function (clave) {
+        if (!clave || $scope.tkpVentaOriginal.clave === clave) { return; }
+        var sid = clave.split('|')[0];
+        $scope.tkpVentaOriginal = { clave: clave, cargando: true, encontrado: false, canal: '', notas: '' };
+        $http({ url: '/api-arpis/Api.php?url=getDatosVentaOriginal', method: 'GET', params: { sid: sid } })
+            .then(function (r) {
+                if ($scope.tkpVentaOriginal.clave !== clave) { return; }
+                var x = (r && r.data) ? r.data : {};
+                $scope.tkpVentaOriginal.cargando = false;
+                if (x.estado === 'ok' && x.encontrado) {
+                    $scope.tkpVentaOriginal.encontrado = true;
+                    $scope.tkpVentaOriginal.canal = x.canal || '';
+                    $scope.tkpVentaOriginal.notas = x.notas || '';
+                }
+            }, function () {
+                if ($scope.tkpVentaOriginal.clave === clave) { $scope.tkpVentaOriginal.cargando = false; }
+            });
+    });
+
 }]);

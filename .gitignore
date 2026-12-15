@@ -15,3 +15,7 @@ node_modules/
 *.7z
 *.rar
 *.zip
+
+# Respaldos locales (el historial queda en git)
+*_BK_*
+*.bak

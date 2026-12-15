@@ -214,6 +214,21 @@ This source code is Proprietary and Confidential Information of Retail Pro Inter
       <td class="text-right"><span>{{ document.customer_po_number ? document.customer_po_number : 'N/A' }}</span>
     </td>
   </tr>
+  <!-- TEKAPPY 15-12-2026: datos de la VENTA ORIGINAL (api-arpis getDatosVentaOriginal), solo en devoluciones -->
+  <tr ng-if="document.return_qty || document.has_return">
+    <td>
+      <strong>Canal de Venta</strong>
+    </td>
+    <td class="text-right"><span>{{ tkpVentaOriginal.cargando ? '...' : (tkpVentaOriginal.canal ? tkpVentaOriginal.canal : 'N/A') }}</span>
+    </td>
+  </tr>
+  <tr ng-if="document.return_qty || document.has_return">
+    <td>
+      <strong>Notas de Venta</strong>
+    </td>
+    <td class="text-right"><span>{{ tkpVentaOriginal.cargando ? '...' : (tkpVentaOriginal.notas ? tkpVentaOriginal.notas : 'N/A') }}</span>
+    </td>
+  </tr>
   </tbody>
 </table>
 

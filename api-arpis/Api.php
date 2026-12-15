@@ -2498,6 +2498,124 @@ private function getReversaCloudPromoNoFunc()
 		return $version;
 	}
 
+	// TEKAPPY 15-12-2026: canal de venta y notas de la VENTA ORIGINAL de una devolucion (solo lectura).
+	// 1) Base de la TIENDA (127.0.0.1): lee el REF_SALE_SID de la devolucion y busca la venta original.
+	// 2) Si no esta en la tienda: busca la venta original en HQ (HOSTNAME_HQ de TKP_CONFIGURACION_PRISM;
+	//    sin parametro usa zlaw1187.samsonite.com, el mismo HQ de getDocumentoHQ).
+	// Sin venta original o con error -> encontrado:false (el WebClient muestra N/A). Errores en Logs/AAAAMMDD_VentaOriginal.log
+	// GET api-arpis/Api.php?url=getDatosVentaOriginal&sid=<sid devolucion>
+	private function tkpLeerVentaOriginal($conn, $sidOriginal)
+	{
+		if (!$conn) {
+			return null;
+		}
+		$stid = @oci_parse($conn, "SELECT TO_CHAR(o.sid) AS SID_ORIGINAL,
+						   o.origin_application AS ORIGIN_APPLICATION,
+						   o.comment2 AS COMMENT2,
+						   o.notes_sale AS NOTAS_VENTA
+					  FROM rps.document o
+					 WHERE o.sid = :sid_original");
+		if (!$stid) {
+			return null;
+		}
+		oci_bind_by_name($stid, ':sid_original', $sidOriginal);
+		if (!@oci_execute($stid)) {
+			$e = oci_error($stid);
+			$this->escribe_log("VentaOriginal", "sid_original=" . $sidOriginal . " error: " . (is_array($e) ? $e['message'] : ''));
+			return null;
+		}
+		$row = oci_fetch_array($stid, OCI_ASSOC + OCI_RETURN_NULLS + OCI_RETURN_LOBS);
+		return $row ? $row : null;
+	}
+
+	// Canal de venta: si ORIGIN_APPLICATION es OMS -> 'OMS-' + COMMENT2; si no, solo ORIGIN_APPLICATION
+	private function tkpCanalVenta($origen, $comment2)
+	{
+		$origen = trim($this->tkpUtf8($origen));
+		$comment2 = trim($this->tkpUtf8($comment2));
+		if (strtoupper($origen) === 'OMS' && $comment2 !== '') {
+			return $origen . '-' . $comment2;
+		}
+		return $origen;
+	}
+
+	private function tkpUtf8($v)
+	{
+		$v = (string)$v;
+		if ($v === '' || preg_match('//u', $v)) {
+			return $v;
+		}
+		$c = function_exists('mb_convert_encoding') ? @mb_convert_encoding($v, 'UTF-8', 'Windows-1252') : false;
+		return ($c !== false && $c !== null) ? $c : preg_replace('/[\x80-\xFF]/', '?', $v);
+	}
+
+	private function getDatosVentaOriginal()
+	{
+		$sinDatos = array('estado' => 'ok', 'encontrado' => false);
+		try {
+			$sid = isset($_REQUEST['sid']) ? trim((string)$_REQUEST['sid']) : '';
+			if (!preg_match('/^\d{1,30}$/', $sid)) {
+				$this->mostrarRespuesta($this->convertirJson($sinDatos), 200);
+			}
+
+			// 1) Tienda: REF_SALE_SID de la devolucion
+			$connTienda = @$this->conectarDBOracle();
+			if (!$connTienda) {
+				$this->escribe_log("VentaOriginal", "sid=" . $sid . " sin conexion a la base de la tienda");
+				$this->mostrarRespuesta($this->convertirJson($sinDatos), 200);
+			}
+			$stid = @oci_parse($connTienda, "SELECT TO_CHAR(d.ref_sale_sid) AS REF_SALE_SID FROM rps.document d WHERE d.sid = :sid");
+			oci_bind_by_name($stid, ':sid', $sid);
+			if (!$stid || !@oci_execute($stid)) {
+				$e = $stid ? oci_error($stid) : oci_error($connTienda);
+				$this->escribe_log("VentaOriginal", "sid=" . $sid . " error leyendo REF_SALE_SID: " . (is_array($e) ? $e['message'] : ''));
+				$this->mostrarRespuesta($this->convertirJson($sinDatos), 200);
+			}
+			$doc = oci_fetch_array($stid, OCI_ASSOC + OCI_RETURN_NULLS);
+			$ref = ($doc && $doc['REF_SALE_SID'] !== null) ? trim($doc['REF_SALE_SID']) : '';
+			if ($ref === '' || !preg_match('/^\d{1,30}$/', $ref)) {
+				// Sin venta original asociada (ej. devolucion desde RPro9)
+				$this->mostrarRespuesta($this->convertirJson($sinDatos), 200);
+			}
+
+			$origen = 'TIENDA';
+			$row = $this->tkpLeerVentaOriginal($connTienda, $ref);
+
+			// 2) HQ
+			if (!$row) {
+				$origen = 'HQ';
+				$hostHQ = '';
+				$cfg = json_decode((string)$this->getConfiguracionParamPRISM("HOSTNAME_HQ"), true);
+				if (is_array($cfg) && isset($cfg[0]['VALOR'])) {
+					$hostHQ = trim((string)$cfg[0]['VALOR']);
+				}
+				if ($hostHQ === '') {
+					$hostHQ = 'zlaw1187.samsonite.com';
+				}
+				$connHQ = @$this->conectarDBOracleCms($hostHQ);
+				if (!$connHQ) {
+					$this->escribe_log("VentaOriginal", "sid=" . $sid . " ref=" . $ref . " sin conexion a HQ (" . $hostHQ . ")");
+				}
+				$row = $this->tkpLeerVentaOriginal($connHQ, $ref);
+			}
+
+			if (!$row) {
+				$this->mostrarRespuesta($this->convertirJson($sinDatos), 200);
+			}
+			$this->mostrarRespuesta($this->convertirJson(array(
+				'estado'       => 'ok',
+				'encontrado'   => true,
+				'origen'       => $origen,
+				'sid_original' => $row['SID_ORIGINAL'],
+				'canal'        => $this->tkpCanalVenta($row['ORIGIN_APPLICATION'], $row['COMMENT2']),
+				'notas'        => $this->tkpUtf8($row['NOTAS_VENTA'])
+			)), 200);
+		} catch (Throwable $e) {
+			$this->escribe_log("VentaOriginal", "EXCEPCION: " . $e->getMessage());
+			$this->mostrarRespuesta($this->convertirJson($sinDatos), 200);
+		}
+	}
+
 	private function escribe_log($archivo,$texto){ 
 		// Crea Logs/ si no existe y no corta el endpoint si no puede escribir (antes: fwrite(false) -> HTTP 500)
 		try {
