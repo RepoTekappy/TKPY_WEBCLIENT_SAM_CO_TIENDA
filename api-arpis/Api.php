@@ -368,7 +368,7 @@ class Api extends Rest
 			$l[] = 'Endpoint           : api-arpis/Api.php?url=' . (isset($_REQUEST['url']) ? $_REQUEST['url'] : '') . '  (funcion ' . $llamador . ')';
 			$l[] = 'Equipo tienda      : ' . gethostname() . '  IP servidor ' . (isset($_SERVER['SERVER_ADDR']) ? $_SERVER['SERVER_ADDR'] : '?')
 				. '  IP POS cliente ' . (isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '?');
-			$l[] = 'Sistema / PHP      : ' . php_uname('s r v') . ' | PHP ' . PHP_VERSION . ' ' . (PHP_INT_SIZE * 8) . ' bits '
+			$l[] = 'Sistema / PHP      : ' . php_uname('s') . ' ' . php_uname('r') . ' ' . php_uname('v') . ' | PHP ' . PHP_VERSION . ' ' . (PHP_INT_SIZE * 8) . ' bits '
 				. ((defined('ZEND_THREAD_SAFE') && ZEND_THREAD_SAFE) ? 'TS' : 'NTS');
 			$l[] = 'Extensiones        : pdo_sqlsrv=' . (extension_loaded('pdo_sqlsrv') ? 'SI' : 'NO')
 				. ' pdo_odbc=' . (extension_loaded('pdo_odbc') ? 'SI' : 'NO')
@@ -399,7 +399,7 @@ class Api extends Rest
 			}
 			$l[] = $sep;
 			$this->escribe_log("Rpro9", "\r\n" . implode("\r\n", $l));
-		} catch (Exception $e) {
+		} catch (Throwable $e) {
 			$this->escribe_log("Rpro9", "ERROR RPRO9 ref " . $ref . ": " . $mensajeGeneral . " (no se pudo armar el detalle: " . $e->getMessage() . ")");
 		}
 		return $ref;
@@ -2143,9 +2143,9 @@ private function getReversaCloudPromoNoFunc()
 							,c.comments AS TKP_COMMENTS
 							,CONVERT(varchar(10), i.created_date, 23) AS TKP_CREATED_DATE
 							,CONCAT(i.cust_fld, i.fiscal_doc_id) AS DOC_REFERENCIA
-							FROM cms.invoice i
-							INNER JOIN cms.store s ON s.sbs_no = i.sbs_no AND s.store_no = i.store_no
-							LEFT JOIN cms.invc_comment c ON c.invc_sid = i.invc_sid AND c.comment_no = 1
+							FROM invoice i
+							INNER JOIN store s ON s.sbs_no = i.sbs_no AND s.store_no = i.store_no
+							LEFT JOIN invc_comment c ON c.invc_sid = i.invc_sid AND c.comment_no = 1
 							WHERE i.sbs_no = 2
 							AND i.store_no = ?
 							AND i.fiscal_doc_id = ?
@@ -2193,7 +2193,7 @@ private function getReversaCloudPromoNoFunc()
 														,ROUND(it.price, 0) AS PRECIOUNITARIO
 														,it.qty AS CANTIDAD
 														,ROUND(it.price * it.qty, 0) AS TOTAL
-													FROM cms.invoice i, cms.invc_item it, cms.invn_sbs inv
+													FROM invoice i, invc_item it, invn_sbs inv
 													WHERE i.sbs_no = 2
 													AND i.store_no = ?
 													AND i.fiscal_doc_id = ?
@@ -3372,7 +3372,7 @@ private function getReversaCloudPromoNoFunc()
 					//
 					$resTender = $this->consultarRpro9(
 						"SELECT tender_type FROM cms.invc_tender WHERE invc_sid = ".$sid."",
-						"SELECT tender_type AS TENDER_TYPE FROM cms.invc_tender WHERE invc_sid = ?",
+						"SELECT tender_type AS TENDER_TYPE FROM invc_tender WHERE invc_sid = ?",
 						array($sid)
 					);
 					if (!$resTender['ok']) {
@@ -4553,7 +4553,7 @@ private function getReversaCloudPromoNoFunc()
 
 		// SQL Server: TOP 1 en vez de ROWNUM; 'Electr_nica' evita problemas de codificacion de la o con tilde
 		$sqlFlagSqlServer = "SELECT TOP 1 v.udf_value AS FLAG
-									FROM cms.invoice i, cms.store s, cms.invc_suppl invs, cms.udf_val v
+									FROM invoice i, store s, invc_suppl invs, udf_val v
 									WHERE i.sbs_no = 2
 									AND i.store_no = ?
 									AND i.fiscal_doc_id = ?
