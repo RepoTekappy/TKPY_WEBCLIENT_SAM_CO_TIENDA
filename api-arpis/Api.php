@@ -244,6 +244,18 @@ class Api extends Rest
 			}
 		}
 
+		// Prueba de red (5 s) antes de que el driver ODBC se quede esperando sin limite
+		$puertoTcp = ($puerto !== '') ? (int)$puerto : 1433;
+		$tn = microtime(true);
+		$sock = @fsockopen($servidor, $puertoTcp, $errNo, $errStr, 5);
+		if (!$sock) {
+			$this->escribe_log("Rpro9", "PASO red " . $servidor . ":" . $puertoTcp . " SIN RESPUESTA (" . (int)round((microtime(true) - $tn) * 1000) . "ms) " . $errNo . " " . $errStr);
+			$this->_intentosRpro9[] = array('extension' => 'red (tcp)', 'sqlstate' => '08001', 'codigo' => (string)$errNo, 'mensaje' => 'Sin conexion TCP a ' . $servidor . ':' . $puertoTcp . ' en 5 s: ' . $errStr);
+			throw new Exception('Sin conexion de red a SQL Server ' . $servidor . ':' . $puertoTcp . ' (5 s). Revisar firewall/puerto desde esta tienda.');
+		}
+		fclose($sock);
+		$this->escribe_log("Rpro9", "PASO red " . $servidor . ":" . $puertoTcp . " OK (" . (int)round((microtime(true) - $tn) * 1000) . "ms)");
+
 		// 3) odbc (funciones odbc_*)
 		if (function_exists('odbc_connect')) {
 			foreach ($params as $p) {
@@ -253,13 +265,18 @@ class Api extends Rest
 					throw new Exception('Parametro no permitido');
 				}
 			}
+			$this->escribe_log("Rpro9", "PASO odbc_connect -> " . $dsnOdbc . " usuario=" . $usuario);
+			$tc = microtime(true);
 			$conn = @odbc_connect($dsnOdbc, $usuario, $password);
+			$this->escribe_log("Rpro9", "PASO odbc_connect " . ($conn ? "OK" : "FALLO") . " (" . (int)round((microtime(true) - $tc) * 1000) . "ms)");
 			if (!$conn) {
 				$errores[] = 'odbc: ' . odbc_errormsg();
 				$this->_intentosRpro9[] = array('extension' => 'odbc (conexion)', 'sqlstate' => odbc_error(), 'codigo' => '', 'mensaje' => odbc_errormsg());
 			} else {
 				$stmt = @odbc_prepare($conn, $sql);
+				$this->escribe_log("Rpro9", "PASO odbc_prepare " . ($stmt ? "OK" : "FALLO: " . odbc_errormsg($conn)));
 				if ($stmt && @odbc_execute($stmt, array_values($params))) {
+					$this->escribe_log("Rpro9", "PASO odbc_execute OK");
 					$rows = array();
 					while ($row = odbc_fetch_array($stmt)) {
 						$rows[] = $row;
@@ -442,14 +459,32 @@ class Api extends Rest
 	//   $sqlSqlServer  : version T-SQL parametrizada con ?
 	//   $params        : parametros para la version SQL Server
 	// Devuelve array('ok' => bool, 'rows' => array de filas asociativas, 'msg' => string)
+	private $_shutdownRpro9 = false;
+
 	private function consultarRpro9($sqlOracle, $sqlSqlServer, $params = array()) {
 		$cfg = $this->getConfigRpro9();
+		$t0Rpro9 = microtime(true);
+		if (!$this->_shutdownRpro9) {
+			$this->_shutdownRpro9 = true;
+			$self = $this;
+			register_shutdown_function(function () use ($self) {
+				$e = error_get_last();
+				if (is_array($e) && in_array($e['type'], array(E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR))) {
+					$dir = __DIR__ . DIRECTORY_SEPARATOR . 'Logs';
+					@file_put_contents($dir . DIRECTORY_SEPARATOR . date('Ymd') . '_Rpro9.log',
+						'[' . date('r') . '] FATAL PHP: ' . $e['message'] . ' (' . basename($e['file']) . ':' . $e['line'] . ')' . "\r\n", FILE_APPEND | LOCK_EX);
+				}
+			});
+		}
+		$this->escribe_log("Rpro9", "INICIO consulta | origen=" . $cfg['RPRO9_ORIGEN'] . " | max_execution_time=" . ini_get('max_execution_time') . "s");
 
 		if ($cfg['RPRO9_ORIGEN'] === 'SQLSERVER') {
 			try {
 				$rows = $this->ejecutarSqlServerRpro9($sqlSqlServer, $params);
-				return array('ok' => true, 'rows' => $this->normalizarFilasSqlServer($rows), 'msg' => '');
-			} catch (Exception $e) {
+				$filasRpro9 = $this->normalizarFilasSqlServer($rows);
+				$this->registrarOkRpro9('SQLSERVER', $cfg, $sqlSqlServer, $params, count($filasRpro9), $t0Rpro9);
+				return array('ok' => true, 'rows' => $filasRpro9, 'msg' => '');
+			} catch (Throwable $e) {
 				$ref = $this->registrarErrorRpro9('SQLSERVER', $sqlSqlServer, $params, $this->aUtf8Rpro9($e->getMessage()));
 				return array('ok' => false, 'rows' => array(), 'msg' => 'Error SQL Server RPro9: ' . $this->aUtf8Rpro9($e->getMessage()) . ' (ref ' . $ref . ', ver api-arpis/Logs/' . date('Ymd') . '_Rpro9.log)');
 			}
@@ -471,7 +506,34 @@ class Api extends Rest
 		}
 		$rows = array();
 		oci_fetch_all($stid, $rows, null, null, OCI_FETCHSTATEMENT_BY_ROW);
+		$this->registrarOkRpro9('ORACLE', $cfg, $sqlOracle, array(), count($rows), $t0Rpro9);
 		return array('ok' => true, 'rows' => $rows, 'msg' => '');
+	}
+
+	// Registra cada consulta exitosa a RPro9 en Logs/AAAAMMDD_Rpro9.log (una linea por consulta)
+	private function registrarOkRpro9($origenBd, $cfg, $sql, $params, $filas, $t0) {
+		try {
+			$llamador = '';
+			foreach (debug_backtrace() as $f) {
+				if (isset($f['function']) && !in_array($f['function'], array('registrarOkRpro9', 'consultarRpro9', 'call_user_func', 'call_user_func_array'))) {
+					$llamador = $f['function'];
+					break;
+				}
+			}
+			$destino = ($origenBd === 'SQLSERVER')
+				? 'SQLSERVER ' . $cfg['RPRO9_SQLSRV_SERVIDOR'] . ',' . $cfg['RPRO9_SQLSRV_PUERTO'] . '/' . $cfg['RPRO9_SQLSRV_BD']
+				: 'ORACLE ' . $cfg['RPRO9_ORACLE_IP'] . ':1521/RPROODS';
+			$sqlCorto = trim(preg_replace('/\s+/', ' ', (string)$sql));
+			if (strlen($sqlCorto) > 600) { $sqlCorto = substr($sqlCorto, 0, 600) . '...'; }
+			$this->escribe_log("Rpro9", ($filas > 0 ? 'OK' : 'SIN FILAS')
+				. ' | ' . $llamador
+				. ' | ' . $destino
+				. ' | filas=' . $filas
+				. ' | ' . (int)round((microtime(true) - $t0) * 1000) . 'ms'
+				. ($params ? ' | parametros=' . json_encode(array_values($params)) : '')
+				. ' | SQL: ' . $sqlCorto);
+		} catch (Throwable $e) {
+		}
 	}
 	// ================================= FIN RPRO9 =========================================
 
@@ -2498,14 +2560,17 @@ private function getReversaCloudPromoNoFunc()
 		return $version;
 	}
 
-	private function escribe_log($archivo,$texto){ 
-		// Crea Logs/ si no existe y no corta el endpoint si no puede escribir (antes: fwrite(false) -> HTTP 500)
+	// CO (28-12-2026, igual que AR): escribe_log con ruta ABSOLUTA (carpeta de este Api.php), crea Logs/ y no corta el endpoint.
+	// Si no puede escribir, lo deja en el error_log de PHP/Apache.
+	private function escribe_log($archivo,$texto){
 		try {
-			if (!is_dir("Logs")) { @mkdir("Logs", 0777, true); }
-			$ddf = @fopen("Logs/".date("Ymd")."_".$archivo.'.log','a'); 
-			if ($ddf !== false) {
-				fwrite($ddf,"[".date("r")."] $texto\r\n"); 
-				fclose($ddf); 
+			$dir = __DIR__ . DIRECTORY_SEPARATOR . 'Logs';
+			if (!is_dir($dir)) { @mkdir($dir, 0777, true); }
+			$ruta = $dir . DIRECTORY_SEPARATOR . date("Ymd") . "_" . $archivo . '.log';
+			$ok = @file_put_contents($ruta, "[" . date("r") . "] " . $texto . "\r\n", FILE_APPEND | LOCK_EX);
+			if ($ok === false) {
+				$err = error_get_last();
+				@error_log("api-arpis escribe_log no pudo escribir en " . $ruta . ": " . (is_array($err) ? $err['message'] : ''));
 			}
 		} catch (Throwable $e) {
 		}
